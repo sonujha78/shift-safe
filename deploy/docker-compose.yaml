@@ -1,0 +1,67 @@
+name: ssf
+
+x-app: &app
+  environment:
+    DATABASE_URL: postgresql://ssf:ssf_lab_pw@ssf-db:5432/ssf
+  depends_on:
+    ssf-db:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+services:
+  ssf-db:
+    image: postgres:16
+    container_name: ssf-db
+    environment:
+      POSTGRES_USER: ssf
+      POSTGRES_PASSWORD: ssf_lab_pw
+      POSTGRES_DB: ssf
+    ports: ["24432:5432"]
+    volumes: ["ssf-pgdata:/var/lib/postgresql/data"]
+    networks: [ssf-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ssf -d ssf"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ssf-app1:
+    <<: *app
+    build:
+      context: ../app
+    image: ${SSF_APP1_IMAGE:-ssf-app:v1}
+    container_name: ssf-app1
+    ports: ["24001:8000"]
+    networks:
+      ssf-net:
+        aliases: [ssf-app]
+
+  ssf-app2:
+    <<: *app
+    pull_policy: never
+    image: ${SSF_APP2_IMAGE:-ssf-app:v1}
+    container_name: ssf-app2
+    ports: ["24002:8000"]
+    networks:
+      ssf-net:
+        aliases: [ssf-app]
+
+  ssf-proxy:
+    image: nginx:1.30-alpine
+    container_name: ssf-proxy
+    ports: ["24080:80"]
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro"]
+    depends_on: [ssf-app1, ssf-app2]
+    networks: [ssf-net]
+
+networks:
+  ssf-net:
+    name: ssf-net
+
+volumes:
+  ssf-pgdata:
+    name: ssf-pgdata
