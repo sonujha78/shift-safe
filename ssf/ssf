@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# ssf: Shift-Safe CLI (grows with each work order)
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FLYWAY_IMAGE="${SSF_FLYWAY_IMAGE:-flyway/flyway:13.13.0}"
+# every migration session gets lock_timeout=3s and statement_timeout=60s
+JDBC="jdbc:postgresql://ssf-db:5432/ssf?options=-c%20lock_timeout=3s%20-c%20statement_timeout=60s"
+
+flyway_run() {
+  docker run --rm --name "ssf-flyway-$$" --network ssf-net \
+    -v "$ROOT/migrations:/flyway/migrations:ro" "$FLYWAY_IMAGE" \
+    -locations=filesystem:/flyway/migrations -url="$JDBC" -user=ssf -password=ssf_lab_pw -connectRetries=10 "$@"
+}
+
+usage() {
+  echo "usage: ssf <command>"
+  echo "  migrate     run flyway migrate (lock_timeout 3s, statement_timeout 60s)"
+  echo "  info        flyway info"
+  echo "  validate    flyway validate (checksum check)"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  migrate)  flyway_run migrate "$@" ;;
+  info)     flyway_run info "$@" ;;
+  validate) flyway_run validate "$@" ;;
+  *) usage; exit 1 ;;
+esac

@@ -7,3 +7,8 @@
 
 ## SSF-1: temporary table bootstrap
 - `customers` was created by hand with psql only to test app v1. SSF-2 resets the DB volume and Flyway V1 creates the real table.
+
+## SSF-2: Flyway default location warning
+- First `ssf migrate` run printed: "Storing migrations in 'sql' is not recommended and default scanning of this location may be deprecated in a future release".
+- Fix: mount migrations at `/flyway/migrations` and pass `-locations=filesystem:/flyway/migrations`. The warning is gone and `validate` passes.
+- Result of the first run: V1 and V2 applied (2,000,000 rows) in 6.889s, inside the 60s statement_timeout.
