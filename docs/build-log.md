@@ -12,3 +12,10 @@
 - First `ssf migrate` run printed: "Storing migrations in 'sql' is not recommended and default scanning of this location may be deprecated in a future release".
 - Fix: mount migrations at `/flyway/migrations` and pass `-locations=filesystem:/flyway/migrations`. The warning is gone and `validate` passes.
 - Result of the first run: V1 and V2 applied (2,000,000 rows) in 6.889s, inside the 60s statement_timeout.
+
+## SSF-3: squawk style warnings on V1
+- First local lint of V1 gave 2 style-only warnings (prefer-robust-stmts, prefer-identity) and exit 1. V1 was already applied (editing it would break the Flyway checksum), so `.squawk.toml` excludes those two rules. Locking and downtime rules stay on.
+
+## SSF-3: branch protection
+- After the ruleset on `main` (required checks: migrate-from-empty, upgrade-path, squawk-lint), direct pushes to main are blocked. Every work order from here goes through branch, PR, green checks, merge.
+- I did not capture a screenshot of the saved ruleset page; the proof is PR #1, where all three checks show "Required" and the failing squawk-lint check kept merge disabled.
