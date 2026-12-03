@@ -1,0 +1,90 @@
+name: migrations
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  FLYWAY_IMAGE: flyway/flyway:13.13.0
+  SQUAWK_VERSION: 2.74.0
+  JDBC: jdbc:postgresql://localhost:5432/ssf?options=-c%20lock_timeout=3s%20-c%20statement_timeout=60s
+
+jobs:
+  migrate-from-empty:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ssf
+          POSTGRES_PASSWORD: ssf_lab_pw
+          POSTGRES_DB: ssf
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ssf -d ssf"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Migrate from an empty database
+        run: ./ssf/ci-flyway.sh migrations migrate
+      - name: Validate checksums
+        run: ./ssf/ci-flyway.sh migrations validate
+      - name: Sanity check seeded rows
+        run: |
+          n=$(PGPASSWORD=ssf_lab_pw psql -h localhost -U ssf -d ssf -tAc "SELECT count(*) FROM customers")
+          echo "customers rows: $n"
+          test "$n" = "2000000"
+
+  upgrade-path:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ssf
+          POSTGRES_PASSWORD: ssf_lab_pw
+          POSTGRES_DB: ssf
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ssf -d ssf"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Previous version, then new version
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BASE_SHA:migrations" 2>/dev/null; then
+            echo "base commit has no migrations dir, skipping upgrade test"; exit 0
+          fi
+          mkdir -p /tmp/base && git archive "$BASE_SHA" migrations | tar -x -C /tmp/base
+          echo "== apply PREVIOUS migrations (base $BASE_SHA)"
+          ./ssf/ci-flyway.sh /tmp/base/migrations migrate
+          echo "== apply NEW migrations on top (validates applied checksums too)"
+          ./ssf/ci-flyway.sh migrations migrate
+          ./ssf/ci-flyway.sh migrations validate
+
+  squawk-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Lint changed migrations with squawk
+        run: |
+          set -euo pipefail
+          if echo "$BASE_SHA" | grep -qE '^0+$'; then
+            FILES=$(git ls-files 'migrations/*.sql')
+          else
+            FILES=$(git diff --name-only --diff-filter=AM "$BASE_SHA" HEAD -- 'migrations/*.sql')
+          fi
+          if [ -z "$FILES" ]; then echo "no changed migrations, nothing to lint"; exit 0; fi
+          echo "linting:"; echo "$FILES"
+          npx --yes squawk-cli@${SQUAWK_VERSION} --config .squawk.toml $FILES

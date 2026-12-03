@@ -1,0 +1,4 @@
+# Style-only rules excluded: V1 is already applied (editing it would break the Flyway checksum).
+# Locking/downtime rules stay ON.
+excluded_rules = ["prefer-robust-stmts", "prefer-identity"]
+pg_version = "16.0"
