@@ -3,6 +3,7 @@ name: ssf
 x-app: &app
   environment:
     DATABASE_URL: postgresql://ssf:ssf_lab_pw@ssf-db:5432/ssf
+    READ_NEW: ${READ_NEW:-false}
   depends_on:
     ssf-db:
       condition: service_healthy

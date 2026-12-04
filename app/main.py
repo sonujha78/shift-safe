@@ -9,7 +9,12 @@ from psycopg_pool import ConnectionPool
 # One codebase, behaviour by version:
 #   v1: reads/writes full_name only
 #   v2: dual write (full_name + first_name + last_name), still reads full_name
+#   v3: like v2, and reads first_name/last_name when READ_NEW=true
 VERSION = os.getenv("APP_VERSION", "v1")
+READ_NEW = VERSION == "v3" and os.getenv("READ_NEW", "false").lower() == "true"
+# same composition the consistency check uses (single-word names have last_name = '')
+NEW_NAME = "CASE WHEN last_name = '' THEN first_name ELSE first_name || ' ' || last_name END"
+NAME_EXPR = NEW_NAME if READ_NEW else "full_name"
 pool = ConnectionPool(
     os.environ["DATABASE_URL"],
     min_size=2,
@@ -53,7 +58,7 @@ def health():
                 conn.execute("SELECT first_name, last_name FROM customers LIMIT 0")
             except psycopg.errors.UndefinedColumn:
                 raise HTTPException(status_code=503, detail="schema not expanded")
-    return {"status": "ok", "version": VERSION}
+    return {"status": "ok", "version": VERSION, "read_new": READ_NEW}
 
 
 @app.get("/metrics")
@@ -89,7 +94,7 @@ def create_customer(c: CustomerIn):
 def get_customer(customer_id: int):
     with pool.connection() as conn:
         row = conn.execute(
-            "SELECT id, full_name, email, created_at FROM customers WHERE id = %s",
+            f"SELECT id, {NAME_EXPR}, email, created_at FROM customers WHERE id = %s",
             (customer_id,),
         ).fetchone()
     if row is None:
