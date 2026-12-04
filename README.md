@@ -19,8 +19,8 @@ PostgreSQL 16, Flyway Community, Python + FastAPI + psycopg 3, nginx, squawk, k6
 - [x] SSF-4 Expand and dual write (app v2)
 - [x] SSF-5 Resumable backfill
 - [x] SSF-6 Switch reads and prove consistency (app v3)
-- [ ] SSF-7 Constraints and index the safe way
-- [ ] SSF-8 Contract with a guard
+- [x] SSF-7 Constraints and index the safe way
+- [x] SSF-8 Contract with a guard
 - [ ] SSF-9 Watch and drift tools
 - [ ] SSF-10 Drills (D1 to D9) with evidence
 - [ ] SSF-11 Wrap-up, final docs, cleanup

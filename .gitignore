@@ -4,3 +4,5 @@ __pycache__/
 .env
 *.zip
 docs/tmp/
+backups/
+approvals/
