@@ -31,8 +31,10 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v5
-      - name: Migrate from an empty database
-        run: ./ssf/ci-flyway.sh migrations migrate
+      - name: Tooling for the backfill script
+        run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q "psycopg[binary]==3.3.8"
+      - name: Migrate from an empty database (expand, backfill, rest)
+        run: ./ssf/ci-release.sh migrations
       - name: Validate checksums
         run: ./ssf/ci-flyway.sh migrations validate
       - name: Sanity check seeded rows
@@ -58,6 +60,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: Tooling for the backfill script
+        run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q "psycopg[binary]==3.3.8"
       - name: Previous version, then new version
         run: |
           set -euo pipefail
@@ -66,9 +70,9 @@ jobs:
           fi
           mkdir -p /tmp/base && git archive "$BASE_SHA" migrations | tar -x -C /tmp/base
           echo "== apply PREVIOUS migrations (base $BASE_SHA)"
-          ./ssf/ci-flyway.sh /tmp/base/migrations migrate
+          ./ssf/ci-release.sh /tmp/base/migrations
           echo "== apply NEW migrations on top (validates applied checksums too)"
-          ./ssf/ci-flyway.sh migrations migrate
+          ./ssf/ci-release.sh migrations
           ./ssf/ci-flyway.sh migrations validate
 
   squawk-lint:
