@@ -1,10 +1,14 @@
 import os
 from contextlib import asynccontextmanager
 
+import psycopg.errors
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel
 from psycopg_pool import ConnectionPool
 
+# One codebase, behaviour by version:
+#   v1: reads/writes full_name only
+#   v2: dual write (full_name + first_name + last_name), still reads full_name
 VERSION = os.getenv("APP_VERSION", "v1")
 pool = ConnectionPool(
     os.environ["DATABASE_URL"],
@@ -43,6 +47,12 @@ class CustomerIn(BaseModel):
 def health():
     with pool.connection() as conn:
         conn.execute("SELECT 1")
+        if VERSION != "v1":
+            # v2+ needs the expanded schema; refuse to be healthy on the old one
+            try:
+                conn.execute("SELECT first_name, last_name FROM customers LIMIT 0")
+            except psycopg.errors.UndefinedColumn:
+                raise HTTPException(status_code=503, detail="schema not expanded")
     return {"status": "ok", "version": VERSION}
 
 
@@ -52,15 +62,27 @@ def metrics():
     return Response("\n".join(lines) + "\n", media_type="text/plain")
 
 
+def _out(row):
+    return {"id": row[0], "full_name": row[1], "email": row[2], "created_at": row[3].isoformat()}
+
+
 @app.post("/customers", status_code=201)
 def create_customer(c: CustomerIn):
     with pool.connection() as conn:
-        row = conn.execute(
-            "INSERT INTO customers (full_name, email) VALUES (%s, %s) "
-            "RETURNING id, full_name, email, created_at",
-            (c.full_name, c.email),
-        ).fetchone()
-    return {"id": row[0], "full_name": row[1], "email": row[2], "created_at": row[3].isoformat()}
+        if VERSION == "v1":
+            row = conn.execute(
+                "INSERT INTO customers (full_name, email) VALUES (%s, %s) "
+                "RETURNING id, full_name, email, created_at",
+                (c.full_name, c.email),
+            ).fetchone()
+        else:
+            first, _, last = c.full_name.strip().partition(" ")
+            row = conn.execute(
+                "INSERT INTO customers (full_name, email, first_name, last_name) VALUES (%s, %s, %s, %s) "
+                "RETURNING id, full_name, email, created_at",
+                (c.full_name, c.email, first, last),
+            ).fetchone()
+    return _out(row)
 
 
 @app.get("/customers/{customer_id}")
@@ -72,4 +94,4 @@ def get_customer(customer_id: int):
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="not found")
-    return {"id": row[0], "full_name": row[1], "email": row[2], "created_at": row[3].isoformat()}
+    return _out(row)
