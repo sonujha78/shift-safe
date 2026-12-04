@@ -21,10 +21,10 @@ roll() {
   docker image inspect "$img" >/dev/null
   cur2=$(docker inspect -f '{{.Config.Image}}' ssf-app2)
   echo "roll: ssf-app1 -> $img (app2 stays on $cur2)"
-  SSF_APP1_IMAGE="$img" SSF_APP2_IMAGE="$cur2" compose up -d --no-deps --wait ssf-app1
+  READ_NEW="${READ_NEW:-false}" SSF_APP1_IMAGE="$img" SSF_APP2_IMAGE="$cur2" compose up -d --no-deps --wait ssf-app1
   sleep 3
   echo "roll: ssf-app2 -> $img"
-  SSF_APP1_IMAGE="$img" SSF_APP2_IMAGE="$img" compose up -d --no-deps --wait ssf-app2
+  READ_NEW="${READ_NEW:-false}" SSF_APP1_IMAGE="$img" SSF_APP2_IMAGE="$img" compose up -d --no-deps --wait ssf-app2
 }
 
 backfill() {
@@ -44,6 +44,35 @@ backfill() {
   esac
 }
 
+CONSISTENCY_SQL="SELECT count(*) FROM customers WHERE full_name IS DISTINCT FROM CASE WHEN last_name = '' THEN first_name ELSE first_name || ' ' || last_name END"
+
+check() {
+  local n
+  n=$(docker exec ssf-db psql -U ssf -d ssf -tAc "$CONSISTENCY_SQL")
+  echo "consistency check: rows where full_name differs from first_name + ' ' + last_name = $n"
+  [ "$n" = "0" ]
+}
+
+switch() {
+  local mode="${1:-}" flag
+  case "$mode" in
+    on)  check || { echo "REFUSED: consistency check is not 0, reads not switched"; exit 1; }; flag=true ;;
+    off) flag=false ;;
+    *)   echo "usage: ssf switch on|off"; exit 1 ;;
+  esac
+  echo "switch: READ_NEW=$flag (rolling restart, one replica at a time)"
+  READ_NEW="$flag" roll v3
+}
+
+snapshot() {
+  local out="$ROOT/docs/results/${1:?usage: ssf snapshot <name>}.snapshot.txt" id
+  mkdir -p "$ROOT/docs/results"; : > "$out"
+  for id in $(seq 1 300) $(seq 1000000 1000099) $(seq 2000000 2000099); do
+    echo "$id $(curl -s "localhost:24080/customers/$id")" >> "$out"
+  done
+  echo "snapshot $1: $(wc -l < "$out") ids, sha256 $(sha256sum "$out" | cut -c1-16)"
+}
+
 load() {
   local dur="${1:-60s}" name="${2:-run}"
   mkdir -p "$ROOT/docs/results"
@@ -60,6 +89,9 @@ usage() {
   echo "  validate       flyway validate (checksum check)"
   echo "  roll <version>     replace app replicas one at a time with ssf-app:<version>"
   echo "  backfill [start|status]  batched, resumable backfill of first_name/last_name"
+  echo "  check              consistency query: must be 0 before reads are switched"
+  echo "  switch on|off      flip READ_NEW with a rolling restart (on is refused unless check = 0)"
+  echo "  snapshot <name>    save 500 fixed GET responses via the proxy to docs/results/<name>.snapshot.txt"
   echo "  load [dur] [name]  run k6 (20 users) through ssf-proxy, summary in docs/results/<name>.json"
 }
 
@@ -70,6 +102,9 @@ case "$cmd" in
   validate)       flyway_run validate "$@" ;;
   roll)           roll "$@" ;;
   backfill)       backfill "$@" ;;
+  check)          check ;;
+  switch)         switch "$@" ;;
+  snapshot)       snapshot "$@" ;;
   load)           load "$@" ;;
   *) usage; exit 1 ;;
 esac
