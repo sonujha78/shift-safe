@@ -141,6 +141,71 @@ contract() {
   docker exec ssf-db psql -U ssf -d ssf -tAc "SELECT 'full_name column present after contract: '||count(*) FROM information_schema.columns WHERE table_name='customers' AND column_name='full_name'"
 }
 
+watch_cmd() {
+  local follow=0
+  [ "${1:-}" = "-f" ] && follow=1
+  while true; do
+    echo "=== ssf watch $(date -u +%T) ==="
+    docker exec -i ssf-db psql -U ssf -d ssf -P pager=off << 'SQL'
+\echo '-- transactions older than 5 seconds'
+SELECT pid, application_name AS app, state, (now() - xact_start)::interval(0) AS xact_age,
+       left(regexp_replace(query, '\s+', ' ', 'g'), 60) AS query
+  FROM pg_stat_activity
+ WHERE datname = 'ssf' AND pid <> pg_backend_pid() AND xact_start IS NOT NULL
+   AND now() - xact_start > interval '5 seconds'
+ ORDER BY xact_start;
+\echo '-- queries waiting on locks'
+SELECT w.pid AS waiter, round(extract(epoch FROM now() - w.query_start)::numeric, 1) AS waited_s,
+       w.wait_event AS lock_type, pg_blocking_pids(w.pid) AS blocked_by,
+       left(regexp_replace(w.query, '\s+', ' ', 'g'), 50) AS query
+  FROM pg_stat_activity w
+ WHERE w.datname = 'ssf' AND w.wait_event_type = 'Lock'
+ ORDER BY w.query_start;
+\echo '-- max lock wait'
+SELECT coalesce(round(max(extract(epoch FROM now() - query_start))::numeric, 1), 0) AS max_lock_wait_s,
+       count(*) AS waiting
+  FROM pg_stat_activity
+ WHERE datname = 'ssf' AND wait_event_type = 'Lock';
+SQL
+    [ "$follow" = "1" ] || break
+    sleep 2
+  done
+}
+
+drift() (
+  local work
+  work=$(mktemp -d)
+  trap 'docker rm -f ssf-drift-db >/dev/null 2>&1; rm -rf "$work"' EXIT
+  docker rm -f ssf-drift-db >/dev/null 2>&1 || true
+  echo "drift: building scratch database from migrations/ (V3, backfill, rest) ..."
+  docker run -d --name ssf-drift-db --network ssf-net -e POSTGRES_USER=ssf -e POSTGRES_PASSWORD=ssf_lab_pw -e POSTGRES_DB=ssf postgres:16 >/dev/null
+  until docker exec ssf-drift-db pg_isready -h localhost -U ssf -d ssf >/dev/null 2>&1; do sleep 1; done
+  local SJDBC="jdbc:postgresql://ssf-drift-db:5432/ssf?options=-c%20lock_timeout=3s%20-c%20statement_timeout=60s"
+  scratch_flyway() {
+    docker run --rm --name ssf-drift-flyway --network ssf-net -v "$ROOT/migrations:/flyway/migrations:ro" "$FLYWAY_IMAGE" \
+      -locations=filesystem:/flyway/migrations -url="$SJDBC" -user=ssf -password=ssf_lab_pw -connectRetries=10 \
+      -postgresql.transactional.lock=false "$@"
+  }
+  # same order as a real release: expand (V3), backfill, then the rest
+  { scratch_flyway migrate -target=3 \
+    && docker run --rm --name ssf-drift-backfill --network ssf-net -v "$ROOT/ssf/backfill.py:/backfill.py:ro" \
+         -e DATABASE_URL="postgresql://ssf:ssf_lab_pw@ssf-drift-db:5432/ssf" -e BATCH_SIZE=50000 -e PAUSE_MS=0 \
+         ssf-app:v4 python /backfill.py \
+    && scratch_flyway migrate; } > "$work/flyway.log" 2>&1 \
+    || { echo "drift: scratch build FAILED"; tail -6 "$work/flyway.log"; exit 2; }
+  norm() { sed -E '/^--/d; /^$/d; /^\\(un)?restrict /d'; }
+  docker exec ssf-db pg_dump -U ssf -d ssf -s --no-owner --no-privileges -N ssf_ops | norm > "$work/live.sql"
+  docker exec ssf-drift-db pg_dump -U ssf -d ssf -s --no-owner --no-privileges -N ssf_ops | norm > "$work/scratch.sql"
+  echo "drift: schema-only dumps: from-migrations $(wc -l < "$work/scratch.sql") lines, live $(wc -l < "$work/live.sql") lines (comments stripped, schema ssf_ops excluded)"
+  if diff -u --label from-migrations --label live-database "$work/scratch.sql" "$work/live.sql" > "$work/drift.diff"; then
+    echo "drift: NO DRIFT, live schema matches migrations"
+  else
+    echo "drift: DRIFT FOUND ('-' only in migrations, '+' only in the live database):"
+    cat "$work/drift.diff"
+    exit 1
+  fi
+)
+
 load() {
   local dur="${1:-60s}" name="${2:-run}"
   mkdir -p "$ROOT/docs/results"
@@ -163,6 +228,8 @@ usage() {
   echo "  backup             pg_dump (custom format) into backups/"
   echo "  approve            write the approval file needed by contract"
   echo "  contract           drop full_name (V9) only if all guards pass"
+  echo "  watch [-f]         old transactions (>5s), queries waiting on locks, max lock wait (-f: repeat every 2s)"
+  echo "  drift              compare live schema with a scratch database built from migrations/"
   echo "  load [dur] [name]  run k6 (20 users) through ssf-proxy, summary in docs/results/<name>.json"
 }
 
@@ -179,6 +246,8 @@ case "$cmd" in
   check)          check ;;
   switch)         switch "$@" ;;
   snapshot)       snapshot "$@" ;;
+  watch)          watch_cmd "$@" ;;
+  drift)          drift ;;
   load)           load "$@" ;;
   *) usage; exit 1 ;;
 esac
