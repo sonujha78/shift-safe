@@ -19,3 +19,9 @@
 ## SSF-3: branch protection
 - After the ruleset on `main` (required checks: migrate-from-empty, upgrade-path, squawk-lint), direct pushes to main are blocked. Every work order from here goes through branch, PR, green checks, merge.
 - I did not capture a screenshot of the saved ruleset page; the proof is PR #1, where all three checks show "Required" and the failing squawk-lint check kept merge disabled.
+
+## SSF-7: CI failed on V5 (predicted, then observed)
+- PR #6 first run: migrate-from-empty and upgrade-path RED, squawk-lint green (docs/ssf7-ci-v5-fail-empty.png, docs/ssf7-ci-v5-fail-upgrade.png).
+- V1 to V4 applied, V5 failed: `check constraint "customers_first_name_not_null" of relation "customers" is violated by some row` (SQL State 23514). Flyway: "Changes successfully rolled back".
+- Cause (my reading, matches the error): CI migrates a fresh database where V2's 2M rows have first_name NULL and no backfill ran. Locally the order was V3, backfill, then V4+.
+- Fix: `ssf/ci-release.sh` runs the real release order in CI: migrate to V3 (only if the DB is below V3), run ssf/backfill.py (skipped once full_name is gone), then migrate the rest.
