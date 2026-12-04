@@ -211,7 +211,7 @@ load() {
   mkdir -p "$ROOT/docs/results"
   docker run --rm --name "ssf-k6-$$" --network ssf-net --user "$(id -u):$(id -g)" \
     -v "$ROOT/tests/k6:/scripts:ro" -v "$ROOT/docs/results:/results" \
-    -e DURATION="$dur" "$K6_IMAGE" run --summary-export="/results/${name}.json" /scripts/load.js
+    -e DURATION="$dur" ${BASE_URL:+-e BASE_URL="$BASE_URL"} "$K6_IMAGE" run ${K6_OUT:+--out json=/results/$K6_OUT} --summary-export="/results/${name}.json" "/scripts/${K6_SCRIPT:-load.js}"
 }
 
 usage() {
