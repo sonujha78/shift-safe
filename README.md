@@ -16,7 +16,7 @@ PostgreSQL 16, Flyway Community, Python + FastAPI + psycopg 3, nginx, squawk, k6
 - [x] SSF-1 Orders service v1 and the lab
 - [x] SSF-2 Migration baseline (Flyway, lock_timeout, statement_timeout)
 - [x] SSF-3 CI gate for migrations (squawk)
-- [ ] SSF-4 Expand and dual write (app v2)
+- [x] SSF-4 Expand and dual write (app v2)
 - [ ] SSF-5 Resumable backfill
 - [ ] SSF-6 Switch reads and prove consistency (app v3)
 - [ ] SSF-7 Constraints and index the safe way
