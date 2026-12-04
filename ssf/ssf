@@ -10,7 +10,7 @@ JDBC="jdbc:postgresql://ssf-db:5432/ssf?options=-c%20lock_timeout=3s%20-c%20stat
 flyway_run() {
   docker run --rm --name "ssf-flyway-$$" --network ssf-net \
     -v "$ROOT/migrations:/flyway/migrations:ro" "$FLYWAY_IMAGE" \
-    -locations=filesystem:/flyway/migrations -url="$JDBC" -user=ssf -password=ssf_lab_pw -connectRetries=10 "$@"
+    -locations=filesystem:/flyway/migrations -url="$JDBC" -user=ssf -password=ssf_lab_pw -connectRetries=10 -postgresql.transactional.lock=false "$@"
 }
 
 compose() { docker compose -f "$ROOT/deploy/docker-compose.yaml" "$@"; }
