@@ -27,6 +27,23 @@ roll() {
   SSF_APP1_IMAGE="$img" SSF_APP2_IMAGE="$img" compose up -d --no-deps --wait ssf-app2
 }
 
+backfill() {
+  local sub="${1:-start}"
+  case "$sub" in
+    start)
+      docker run --rm --name ssf-backfill --network ssf-net \
+        -v "$ROOT/ssf/backfill.py:/backfill.py:ro" \
+        -e DATABASE_URL="postgresql://ssf:ssf_lab_pw@ssf-db:5432/ssf" \
+        -e BATCH_SIZE -e PAUSE_MS -e BACKFILL_MAX_CONN -e BACKFILL_MAX_LOCK_WAITERS \
+        ssf-app:v2 python /backfill.py ;;
+    status)
+      docker exec ssf-db psql -U ssf -d ssf \
+        -c "SELECT job, last_id, rows_done, state, updated_at FROM ssf_ops.backfill_checkpoint" \
+        -c "SELECT count(*) AS rows_still_null FROM customers WHERE first_name IS NULL" ;;
+    *) echo "usage: ssf backfill [start|status]"; exit 1 ;;
+  esac
+}
+
 load() {
   local dur="${1:-60s}" name="${2:-run}"
   mkdir -p "$ROOT/docs/results"
@@ -42,6 +59,7 @@ usage() {
   echo "  info           flyway info"
   echo "  validate       flyway validate (checksum check)"
   echo "  roll <version>     replace app replicas one at a time with ssf-app:<version>"
+  echo "  backfill [start|status]  batched, resumable backfill of first_name/last_name"
   echo "  load [dur] [name]  run k6 (20 users) through ssf-proxy, summary in docs/results/<name>.json"
 }
 
@@ -51,6 +69,7 @@ case "$cmd" in
   info)           flyway_run info "$@" ;;
   validate)       flyway_run validate "$@" ;;
   roll)           roll "$@" ;;
+  backfill)       backfill "$@" ;;
   load)           load "$@" ;;
   *) usage; exit 1 ;;
 esac
