@@ -16,3 +16,6 @@
 - The PAUSED path was not hit in this run (0 lines), so it was tested separately: docs/drills/backfill-pause-test.md.
 ## evidence
 docs/results/backfill-run1.log, backfill-lock-sampler.txt, backfill-under-load.txt, backfill-under-load.json
+
+## correction (added after D2 run 1)
+- I called the extra batches (1379 instead of about 401) "wasteful, not a correctness problem". D2 run 1 showed more: the backfill loop does not finish while new rows keep arriving, so its FINISHED time simply follows the end of the load. In SSF-5 it finished at 05:05:23, when the 300s k6 run ended. Fix: stop at the max id seen at START (done before D2 run 2).
