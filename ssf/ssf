@@ -206,6 +206,39 @@ drift() (
   fi
 )
 
+up() {
+  local v
+  for v in v1 v2 v3 v4; do
+    docker image inspect "ssf-app:$v" >/dev/null 2>&1 || docker build -q -t "ssf-app:$v" --build-arg APP_VERSION="$v" "$ROOT/app" >/dev/null
+  done
+  SSF_APP1_IMAGE=ssf-app:v1 SSF_APP2_IMAGE=ssf-app:v1 READ_NEW=false compose up -d --no-build --wait
+  flyway_run migrate -target=2 2>&1 | grep -E "Successfully applied|ERROR|Schema .* is up to date"
+  echo "lab is up at baseline: V1+V2, 2,000,000 rows, app v1 on both replicas, proxy on http://localhost:24080"
+}
+
+down() {
+  compose down -v --remove-orphans
+  echo "lab removed: ssf- containers, network ssf-net and volume ssf-pgdata (images and backups/ are kept; use ./cleanup.sh for those)"
+}
+
+plan() {
+  local cur f v pending=()
+  cur=$(docker exec ssf-db psql -U ssf -d ssf -tAc "SELECT coalesce(max(version::int),0) FROM flyway_schema_history WHERE success" 2>/dev/null || echo 0)
+  echo "plan: current schema version V$cur; pending migrations:"
+  for f in "$ROOT"/migrations/V*.sql; do
+    v=$(basename "$f" | sed -E 's/^V([0-9]+)__.*/\1/')
+    if [ "$v" -gt "$cur" ]; then echo "  $(basename "$f")"; pending+=("$f"); fi
+  done
+  [ "${#pending[@]}" -eq 0 ] && { echo "  (none)"; return 0; }
+  echo "plan: squawk lint of the pending files"
+  (cd "$ROOT" && npx --yes squawk-cli@2.74.0 --config .squawk.toml "${pending[@]}")
+}
+
+rollback() {
+  echo "rollback: flipping reads back (READ_NEW=false). This works until contract; after contract use the pg_dump restore (drill D9)."
+  switch off
+}
+
 load() {
   local dur="${1:-60s}" name="${2:-run}"
   mkdir -p "$ROOT/docs/results"
@@ -230,6 +263,9 @@ usage() {
   echo "  contract           drop full_name (V9) only if all guards pass"
   echo "  watch [-f]         old transactions (>5s), queries waiting on locks, max lock wait (-f: repeat every 2s)"
   echo "  drift              compare live schema with a scratch database built from migrations/"
+  echo "  up / down          start the lab at baseline (V1+V2, app v1) / remove ssf- containers, network, volume"
+  echo "  plan               list pending migrations and lint them with squawk"
+  echo "  rollback           flip reads back to full_name (READ_NEW=false); not possible after contract"
   echo "  load [dur] [name]  run k6 (20 users) through ssf-proxy, summary in docs/results/<name>.json"
 }
 
@@ -248,6 +284,10 @@ case "$cmd" in
   snapshot)       snapshot "$@" ;;
   watch)          watch_cmd "$@" ;;
   drift)          drift ;;
+  up)             up ;;
+  down)           down ;;
+  plan)           plan ;;
+  rollback)       rollback ;;
   load)           load "$@" ;;
   *) usage; exit 1 ;;
 esac

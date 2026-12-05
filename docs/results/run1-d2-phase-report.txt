@@ -1,0 +1,13 @@
+phase                                window     reqs  failed    p95_ms    max_ms  verdict
+P0 baseline v1                          60s    13580       0     19.02        96  PASS
+P1 expand V3                            20s     4514       0     20.05        61  PASS
+P2 roll v2                              33s     6970       0     24.97      1086  PASS
+P3 backfill (5000/200ms)              1389s   316706       0     18.90       108  PASS
+P4 roll v3 (READ_NEW=false)             28s        0       0       nan       nan  FAIL
+P5 switch on (READ_NEW=true)            34s        0       0       nan       nan  FAIL
+P6 constraints and index                43s        0       0       nan       nan  FAIL
+P7 V8 and roll v4                       21s        0       0       nan       nan  FAIL
+P8 bake window (10 min)                615s        0       0       nan       nan  FAIL
+P9 backup, approve, contract            12s        0       0       nan       nan  FAIL
+P10 after contract                    -754s        0       0       nan       nan  FAIL
+ALL PHASES PASS: False

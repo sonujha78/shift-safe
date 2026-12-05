@@ -14,7 +14,7 @@ BACKOFF = 2.0
 
 BATCH_SQL = """
 WITH b AS (
-  SELECT id FROM customers WHERE id > %(last)s ORDER BY id LIMIT %(n)s
+  SELECT id FROM customers WHERE id > %(last)s AND id <= %(maxid)s ORDER BY id LIMIT %(n)s
 ), upd AS (
   UPDATE customers c
      SET first_name = split_part(btrim(c.full_name), ' ', 1),
@@ -83,7 +83,7 @@ def main():
                 with conn.transaction():
                     conn.execute("SET LOCAL lock_timeout = '1s'")
                     conn.execute("SET LOCAL statement_timeout = '30s'")
-                    new_last, updated = conn.execute(BATCH_SQL, {"last": last, "n": BATCH}).fetchone()
+                    new_last, updated = conn.execute(BATCH_SQL, {"last": last, "n": BATCH, "maxid": max_id}).fetchone()
                     if new_last is None:
                         conn.execute(
                             "UPDATE ssf_ops.backfill_checkpoint SET state='finished', updated_at=now() WHERE job=%s", (JOB,)
